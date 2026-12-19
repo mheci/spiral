@@ -3,6 +3,9 @@ set -eu
 
 echo "Spiral: configuring live environment" >&2
 
+# No host or bake-time user SSH material belongs on a public live image.
+rm -rf /root/.ssh /home/*/.ssh
+
 python3 -m compileall -q /usr/lib/spiral-installer
 PYTHONPATH=/usr/lib/spiral-installer python3 - <<'PY'
 import json
@@ -41,8 +44,11 @@ Categories=System;Installer;
 EOF
 
 LIVE_USER=$(python3 - <<'PY'
-import json
-print(json.load(open("/usr/share/spiral/build-info.json"))["live_username"])
+import json, re, sys
+user = json.load(open("/usr/share/spiral/build-info.json"))["live_username"]
+if not re.match(r"^[a-z_][a-z0-9_-]{0,31}\Z", user):
+    sys.exit(f"invalid live username in build-info.json: {user!r}")
+print(user)
 PY
 )
 {
@@ -69,6 +75,15 @@ EOF
 
 systemctl enable NetworkManager.service || true
 systemctl set-default graphical.target || true
+
+# Serial autologin makes the live image testable in a VM and recoverable from a
+# serial console. It is limited to the disposable live account, never installed.
+install -d /etc/systemd/system/serial-getty@ttyS0.service.d
+cat > /etc/systemd/system/serial-getty@ttyS0.service.d/autologin.conf <<EOF
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin ${LIVE_USER} --noclear %I \$TERM
+EOF
 
 install -d /var/log/spiral-installer
 chmod 0750 /var/log/spiral-installer

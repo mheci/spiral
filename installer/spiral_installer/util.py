@@ -31,15 +31,23 @@ class Secret:
         return REDACTED
 
 
+def _redact_value(value: object) -> object:
+    if isinstance(value, Secret):
+        return REDACTED
+    if isinstance(value, dict):
+        return redact_fields(value)
+    if isinstance(value, (list, tuple)):
+        return type(value)(_redact_value(item) for item in value)
+    return value
+
+
 def redact_fields(fields: dict) -> dict:
     clean = {}
     for key, value in fields.items():
         if any(marker in key.lower() for marker in _SENSITIVE_KEYS):
             clean[key] = REDACTED
-        elif isinstance(value, Secret):
-            clean[key] = REDACTED
         else:
-            clean[key] = value
+            clean[key] = _redact_value(value)
     return clean
 
 
@@ -78,7 +86,14 @@ def read_text(path: str | Path, default: Optional[str] = None) -> Optional[str]:
 def which(program: str) -> Optional[str]:
     from shutil import which as _which
 
-    return _which(program)
+    found = _which(program)
+    if found:
+        return found
+    for directory in ("/usr/local/sbin", "/usr/sbin", "/sbin", "/usr/local/bin", "/usr/bin", "/bin"):
+        candidate = Path(directory) / program
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 def run_capture(
