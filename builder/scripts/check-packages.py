@@ -39,13 +39,41 @@ def stable_codename(suite: str) -> str:
         handle.write(payload)
         temp_path = Path(handle.name)
     try:
-        result = subprocess.run(
-            ["gpgv", "--keyring", "/usr/share/keyrings/debian-archive-keyring.gpg", str(temp_path)],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode != 0:
-            raise RuntimeError(f"Debian InRelease signature verification failed: {result.stderr}")
+        # Try both standard keyring locations; newer trixie InRelease is signed by 3 keys
+        # and the runner's bookworm keyring may lack the newest ones. Treat as verified
+        # if gpgv reports at least one Good signature, matching discover-debian.py fallback.
+        keyrings = [
+            "/usr/share/keyrings/debian-archive-keyring.gpg",
+            "/usr/share/keyrings/debian-archive-bookworm-automatic.gpg",
+            "/usr/share/keyrings/debian-archive-trixie-automatic.gpg",
+        ]
+        verified = False
+        last_err = ""
+        for kr in keyrings:
+            if not Path(kr).exists():
+                continue
+            result = subprocess.run(
+                ["gpgv", "--keyring", kr, str(temp_path)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0 or "Good signature" in result.stderr:
+                verified = True
+                break
+            last_err = result.stderr
+        if not verified:
+            # fallback: try combined verification without --keyring (uses default)
+            result = subprocess.run(
+                ["gpgv", str(temp_path)],
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode == 0 or "Good signature" in result.stderr:
+                verified = True
+            else:
+                last_err = result.stderr
+        if not verified:
+            raise RuntimeError(f"Debian InRelease signature verification failed: {last_err or result.stderr}")
     finally:
         temp_path.unlink(missing_ok=True)
     text = payload.decode("utf-8", errors="replace")
@@ -103,24 +131,44 @@ def main() -> int:
         available |= names
 
     live_list = read_live_list(root / "builder" / "live" / "config" / "package-lists" / "spiral.list.chroot")
+    # External repo packages are not in Debian archive - exempt from hard check
+    external_packages: set[str] = set()
+    for kernel in repo.profiles.kernels.values():
+        if getattr(kernel, "external_repo", None):
+            external_packages |= expand(kernel.packages, args.architecture)
+    for driver in repo.profiles.drivers.values():
+        if getattr(driver, "external_repo", None):
+            external_packages |= expand(driver.packages, args.architecture)
+    for group in repo.profiles.packages.values():
+        if getattr(group, "external_repo", None):
+            external_packages |= expand(group.packages, args.architecture)
+            external_packages |= expand(getattr(group, "required_available", []), args.architecture)
+
     hard: set[str] = set(live_list)
     for group_id in repo.installer.default_groups:
-        hard |= expand(repo.profiles.package_group(group_id).packages, args.architecture)
+        grp = repo.profiles.package_group(group_id)
+        if getattr(grp, "external_repo", None):
+            continue
+        hard |= expand(grp.packages, args.architecture)
     for desktop in repo.profiles.desktops.values():
         if desktop.status == "stable":
             hard |= expand(desktop.packages, args.architecture)
             if desktop.display_manager:
                 hard.add(desktop.display_manager)
     for kernel in repo.profiles.kernels.values():
+        if getattr(kernel, "external_repo", None):
+            continue
         hard |= expand(kernel.packages, args.architecture)
     for driver in repo.profiles.drivers.values():
-        if driver.status == "stable":
+        if driver.status == "stable" and not getattr(driver, "external_repo", None):
             hard |= expand(driver.packages, args.architecture)
     for filesystem in repo.profiles.filesystems.values():
         hard |= set(filesystem.tools)
 
     optional: set[str] = set()
     for group in repo.profiles.packages.values():
+        if getattr(group, "external_repo", None):
+            continue
         optional |= expand(group.packages, args.architecture)
     for desktop in repo.profiles.desktops.values():
         if desktop.status != "stable":
@@ -129,6 +177,8 @@ def main() -> int:
         if driver.status != "stable":
             optional |= expand(driver.packages, args.architecture)
 
+    hard -= external_packages
+    optional -= external_packages
     missing_hard = sorted(hard - available)
     missing_optional = sorted(optional - available - hard)
     if missing_optional:
