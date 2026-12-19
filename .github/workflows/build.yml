@@ -38,7 +38,7 @@ concurrency:
 jobs:
   iso:
     name: Build and validate ISO
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
       - name: Check out repository
@@ -80,7 +80,7 @@ jobs:
     name: Publish release
     needs: iso
     if: inputs.publish == true
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     environment: release
     permissions:

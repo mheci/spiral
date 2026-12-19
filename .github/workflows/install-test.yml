@@ -16,7 +16,7 @@ permissions:
 jobs:
   install:
     name: Install ${{ matrix.label }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 150
     strategy:
       fail-fast: false
