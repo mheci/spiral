@@ -49,6 +49,15 @@ fi
 
 CODENAME=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["codename"])' "$RELEASE_FILE")
 DEBIAN_VERSION=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$RELEASE_FILE")
+# Validate values that end up in filenames and live-build arguments. A
+# malicious or corrupt release file must not inject path traversal or
+# option-like values into the build.
+case "$CODENAME" in
+    ''|*[!a-z0-9]*|*[A-Z]*|/*|*..*) echo "invalid Debian codename in release metadata: $CODENAME" >&2; exit 2 ;;
+esac
+case "$DEBIAN_VERSION" in
+    ''|*/*|*$'\n'*|*$'\r'*) echo "invalid Debian version in release metadata" >&2; exit 2 ;;
+esac
 
 MIRROR=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mirrors"]["debian"])' "$ROOT/config/debian.json")
 SECURITY=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["mirrors"]["security"])' "$ROOT/config/debian.json")
@@ -58,6 +67,7 @@ ISO_VOLUME=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["is
 ISO_APP=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso"]["application_id"])' "$ROOT/config/debian.json")
 ISO_PUBLISHER=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["iso"]["publisher"])' "$ROOT/config/debian.json")
 
+git config --global --add safe.directory "$ROOT" 2>/dev/null || true
 GIT_SHA=$(git -C "$ROOT" rev-parse --short=7 HEAD 2>/dev/null || echo nogit)
 GIT_DIRTY=false
 if [ -n "$(git -C "$ROOT" status --porcelain 2>/dev/null || true)" ]; then GIT_DIRTY=true; fi
@@ -83,6 +93,12 @@ cp -a "$ROOT/installer/spiral_installer" "$INCLUDES/usr/lib/spiral-installer/"
 cp -a "$ROOT/config" "$ROOT/profiles" "$INCLUDES/usr/share/spiral/"
 cp -a "$ROOT/assets/branding" "$INCLUDES/usr/share/spiral/branding"
 cp "$ROOT/VERSION" "$INCLUDES/usr/share/spiral/VERSION"
+install -d "$INCLUDES/usr/share/spiral/test"
+install -m 0644 "$ROOT/builder/live/test/choices-ext4.json" "$INCLUDES/usr/share/spiral/test/"
+install -m 0644 "$ROOT/builder/live/test/choices-btrfs.json" "$INCLUDES/usr/share/spiral/test/"
+install -m 0644 "$ROOT/builder/live/test/choices-ext4-luks.json" "$INCLUDES/usr/share/spiral/test/"
+install -m 0600 "$ROOT/builder/live/test/password.txt" "$INCLUDES/usr/share/spiral/test/password.txt"
+install -m 0600 "$ROOT/builder/live/test/luks.txt" "$INCLUDES/usr/share/spiral/test/luks.txt"
 install -m 0755 "$ROOT/builder/live/spiral-installer" "$INCLUDES/usr/bin/spiral-installer"
 install -m 0755 "$ROOT/builder/live/spiral-installer-gui" "$INCLUDES/usr/bin/spiral-installer-gui"
 install -m 0755 "$ROOT/builder/live/config/hooks/live/0100-spiral.hook.chroot" \
